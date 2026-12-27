@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observation notebook</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f4;--card:#fff;--ink:#17212e;--soft:#526072;--line:#c3ccd8;--mark:#2f5d8a;--me:#b4531f}
+@media(prefers-color-scheme:dark){:root{--bg:#141b24;--card:#1d2633;--ink:#e6ebf2;--soft:#a3afbf;--line:#3b485a;--mark:#8ab6e4;--me:#f0a26f}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:20px 14px}
+h1,h2{font-family:Georgia,serif;margin:0 0 8px}h2{font-size:1.15rem}
+section{background:var(--card);padding:16px;margin:12px 0}
+p,small{color:var(--soft)}
+input,select,textarea,button,.file{font:inherit;padding:8px;background:var(--card);color:var(--ink);border:1px solid var(--line);box-sizing:border-box}
+button,.file{cursor:pointer}textarea{width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.q{display:flex;gap:8px;justify-content:space-between;align-items:center;margin:8px 0}
+.q select{flex:0 0 7.5em}
+.line{position:relative;height:6px;background:var(--line);margin:10px 8px}
+.dot{position:absolute;top:-5px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--mark)}
+.me{background:none;border:3px solid var(--me);width:14px;height:14px;margin-left:-10px;top:-7px}
+.ends{display:flex;justify-content:space-between;font-size:.8rem;color:var(--soft)}
+</style>
+</head>
+<body>
+<main>
+<h1>Observation notebook</h1>
+<p>Pick yourself or add a person, answer what you know, and leave the rest as “Not seen”. This is a homemade aid, not a validated test.</p>
+<div class="row"><select id="who" aria-label="Person"></select><button id="add">Add person</button><button id="del">Delete person</button></div>
+<div class="row"><label class="file">Load data.json <input type="file" id="load" accept=".json"></label><button id="link">Link data.json (auto-save)</button><button id="save">Save data.json</button></div>
+<div class="row"><input id="repo" placeholder="username/private-repo" aria-label="Repository" autocapitalize="off"><input id="token" type="password" placeholder="GitHub token" aria-label="GitHub token"><button id="connect">Connect GitHub</button></div>
+<small id="msg">Save data.json after each session so nothing is lost.</small>
+<section><h2 id="title"></h2><div id="out"></div><small>Solid dot: selected person. Orange ring: you. Neither end is “better”.</small></section>
+<div id="form"></div>
+<section><h2>Red flags</h2><small>Tick only what you have seen more than once.</small><div id="flags"></div></section>
+<textarea id="note" rows="3" placeholder="Notes: what did you actually see?"></textarea>
+<section><h2>Conclusion</h2><p id="overall"></p><p id="sum"></p><div id="end"></div><div id="red"></div></section>
+<div class="row"><button id="submit">Submit to GitHub</button><small id="status" role="status"></small></div>
+</main>
+<script>
+const T=[
+["Honesty-Humility","Self-serving","Sincere, modest",["Admits own mistakes","Flatters people to get something*","Likes to be seen as above others*"]],
+["Emotionality","Calm, detached","Sensitive, anxious",["Worries about things going wrong","Seeks comfort or reassurance","Stays cool in a crisis*"]],
+["Extraversion","Reserved","Outgoing",["Starts conversations","Enjoys being with groups","Stays quiet in company*"]],
+["Agreeableness","Critical, stubborn","Forgiving, flexible",["Forgives fairly quickly","Compromises in disagreements","Loses temper easily*"]],
+["Conscientiousness","Spontaneous","Organised",["Keeps promises","Plans before acting","Leaves things unfinished*"]],
+["Openness","Prefers familiar","Curious",["Tries new things","Enjoys unfamiliar ideas","Sticks to one way of doing things*"]]];
+const F=[
+["Self-importance (narcissism-like)",["Needs constant admiration","Reacts to mild criticism with rage or contempt","Takes credit for others’ work","Puts people down to look better"]],
+["Manipulation (Machiavellian-like)",["Lies calmly to get an advantage","Plays people against each other","Is warm only when they want something","Uses private information as leverage"]],
+["Low empathy (psychopathy-like)",["Shows no remorse after hurting someone","Takes reckless risks that endanger others","Repeatedly breaks rules or promises without concern","Seems unmoved by others’ distress"]]];
+const $=id=>document.getElementById(id);
+let data={people:[{name:"Me",date:"",answers:{},note:""}]},cur=0;
+try{const s=JSON.parse(localStorage.getItem("notebook"));if(s&&s.people.length)data=s}catch(e){}
+let file=null,queue=Promise.resolve();
+const write=()=>{if(!file)return;queue=queue.then(async()=>{const w=await file.createWritable();await w.write(JSON.stringify(data,null,2));await w.close()}).catch(()=>{$("msg").textContent="Auto-save failed. Use Save data.json."})};
+const flag=v=>{try{v?localStorage.setItem("unsent","1"):localStorage.removeItem("unsent")}catch(e){}};
+const keep=()=>{flag(true);write();try{localStorage.setItem("notebook",JSON.stringify(data))}catch(e){}};
+function score(p,i){const v=T[i][3].map((q,j)=>{const a=p.answers[i+"-"+j];return a?(q.endsWith("*")?6-a:a):0}).filter(Boolean);return v.length?v.reduce((a,b)=>a+b)/v.length:0}
+function results(){
+const p=data.people[cur],me=data.people.find(x=>x.name==="Me");
+$("title").textContent="Where "+(p.name==="Me"?"I stand":p.name+" stands");
+$("out").innerHTML=T.map((t,i)=>{const s=score(p,i),m=me&&me!==p?score(me,i):0;
+const word=!s?"not enough seen":s<2.5?"leans "+t[1].toLowerCase():s>3.5?"leans "+t[2].toLowerCase():"in the middle";
+return `<p><b>${t[0]}</b>: ${word}${s?" ("+s.toFixed(1)+")":""}</p><div class="line">${s?`<span class="dot" style="left:${(s-1)*25}%"></span>`:""}${m?`<span class="dot me" style="left:${(m-1)*25}%"></span>`:""}</div><div class="ends"><span>${t[1]}</span><span>${t[2]}</span></div>`}).join("");
+const high=[],low=[];let seen=0;T.forEach((t,i)=>{const v=score(p,i);if(v){seen++;if(v>3.5)high.push(t[2].toLowerCase());else if(v<2.5)low.push(t[1].toLowerCase())}});
+const all=high.concat(low);
+$("sum").textContent=!seen?"Answer a statement to see the conclusion.":(all.length?"So far, leans towards: "+all.join("; ")+".":"So far, mostly in the middle.")+" Based on "+seen+" of 6 traits.";
+$("end").innerHTML=$("out").innerHTML;
+const D=[["may put self-interest or status first","comes across as sincere and modest"],["tends to stay calm and detached","tends to feel worry and emotion strongly"],["is on the reserved side","is outgoing"],["can be critical or slow to give way","is forgiving and flexible"],["is more spontaneous than organised","is organised and dependable"],["prefers familiar ways","is curious about new things"]];
+const parts=[];T.forEach((t,i)=>{const v=score(p,i);if(v>3.5)parts.push(D[i][1]);else if(v&&v<2.5)parts.push(D[i][0])});
+const mid=seen-parts.length;
+$("overall").textContent=!seen?"":"Overall, "+(p.name==="Me"?"based on your answers, you ":"based on what you have seen, "+p.name+" ")+(parts.length?(p.name==="Me"?parts.map(x=>x.replace(/^is /,"are ").replace(/^may /,"may ").replace(/^can /,"can ").replace(/^comes /,"come ").replace(/^tends /,"tend ").replace(/^prefers /,"prefer ")):parts).join("; ")+".":"show no strong leaning so far.")+(mid&&parts.length?" Other rated traits sit in the middle.":"")+(seen<6?" This is still incomplete.":"")}
+function flags(){const a=data.people[cur].answers;
+$("red").innerHTML="<h2>Red flags seen</h2>"+F.map((g,i)=>{const hit=g[1].filter((q,j)=>a["f"+i+"-"+j]);const color=Object.keys(a).length?`hsl(${120-120*hit.length/g[1].length},75%,${matchMedia("(prefers-color-scheme:dark)").matches?62:32}%)`:"inherit";return `<p style="color:${color}"><b>${g[0]}</b>: ${hit.length} of ${g[1].length}${hit.length?"<br>"+hit.join("<br>"):""}</p>`}).join("")+"<small>A count is not a diagnosis. None ticked does not prove someone is safe. If someone frightens or harms you, seek support, whatever the score.</small>"}
+function show(){
+const p=data.people[cur];
+$("who").replaceChildren(...data.people.map((x,i)=>new Option(x.name,i,false,i===cur)));
+$("note").value=p.note||"";
+$("form").innerHTML=T.map((t,i)=>`<section><h2>${t[0]}</h2>${t[3].map((q,j)=>`<label class="q"><span>${q.replace("*","")}</span><select data-k="${i}-${j}">${["Not seen","1 rarely","2","3","4","5 very often"].map((o,v)=>`<option value="${v}"${(p.answers[i+"-"+j]||0)==v?" selected":""}>${o}</option>`).join("")}</select></label>`).join("")}</section>`).join("");
+$("flags").innerHTML=F.map((g,i)=>`<p><b>${g[0]}</b></p>${g[1].map((q,j)=>`<label class="q"><span>${q}</span><input type="checkbox" data-k="f${i}-${j}"${p.answers["f"+i+"-"+j]?" checked":""}></label>`).join("")}`).join("");
+results();flags()}
+$("flags").onchange=e=>{data.people[cur].answers[e.target.dataset.k]=e.target.checked?1:0;keep();flags()};
+$("form").onchange=e=>{const p=data.people[cur];p.answers[e.target.dataset.k]=+e.target.value;p.date=new Date().toISOString().slice(0,10);keep();results()};
+$("note").oninput=e=>{data.people[cur].note=e.target.value;keep()};
+$("who").onchange=e=>{cur=+e.target.value;show()};
+$("add").onclick=()=>{const n=prompt("Nickname or initials");if(n){data.people.push({name:n,date:"",answers:{},note:""});cur=data.people.length-1;keep();show()}};
+$("del").onclick=()=>{if(data.people[cur].name!=="Me"&&confirm("Delete this person?")){data.people.splice(cur,1);cur=0;keep();show()}};
+$("save").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));a.download="data.json";a.click()};
+$("load").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.people.length||!d.people.every(x=>x.name&&x.answers))throw 0;data=d;cur=0;keep();show();$("msg").textContent="Loaded."}catch(x){$("msg").textContent="That file isn’t a valid data.json."}e.target.value=""};
+$("link").onclick=async()=>{
+if(!window.showOpenFilePicker){$("msg").textContent="This browser can’t auto-save. Use Load and Save.";return}
+try{const [h]=await showOpenFilePicker({types:[{accept:{"application/json":[".json"]}}]});
+const d=JSON.parse(await (await h.getFile()).text());
+if(!d.people.length||!d.people.every(x=>x.name&&x.answers))throw 0;
+if(await h.requestPermission({mode:"readwrite"})!=="granted")throw 0;
+data=d;file=h;cur=0;show();$("msg").textContent="Linked. Changes now save to "+h.name+"."}
+catch(e){$("msg").textContent="Not linked. Pick a valid data.json and allow editing."}};
+let gh=null;
+const say=t=>{$("msg").textContent=t;$("status").textContent=t};
+const api=(path,opt={})=>fetch("https://api.github.com/repos/"+gh.repo+path,{...opt,cache:"no-store",headers:{Authorization:"Bearer "+gh.token,Accept:"application/vnd.github+json"}});
+const enc=t=>btoa(Array.from(new TextEncoder().encode(t),c=>String.fromCharCode(c)).join(""));
+const dec=b=>new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g,"")),c=>c.charCodeAt(0)));
+try{$("repo").value=localStorage.getItem("repo")||""}catch(e){}
+$("connect").onclick=async()=>{
+gh={repo:$("repo").value.trim(),token:$("token").value.trim()};
+try{const r=await api("");if(!r.ok)throw"Could not open the repository. Check the name and token.";
+if(!(await r.json()).private)throw"That repository is public. Use a private one.";
+const f=await api("/contents/data.json");let unsent=false;try{unsent=!!localStorage.getItem("unsent")}catch(e){}
+if(f.ok){const j=await f.json();gh.sha=j.sha;
+if(!unsent||confirm("Replace unsent changes on this phone with the GitHub copy?")){data=JSON.parse(dec(j.content));cur=0;flag(false);try{localStorage.setItem("notebook",JSON.stringify(data))}catch(e){}show()}}
+else if(f.status!==404)throw"Could not read data.json.";
+try{localStorage.setItem("repo",gh.repo)}catch(e){}say("Connected.")}
+catch(e){gh=null;say(typeof e==="string"?e:"Connection failed.")}};
+$("submit").onclick=async()=>{
+if(!gh){say("Connect GitHub first.");return}
+$("submit").disabled=true;say("Saving…");
+try{const r=await api("/contents/data.json",{method:"PUT",body:JSON.stringify({message:"Update data",content:enc(JSON.stringify(data,null,2)),sha:gh.sha})});
+if(r.status===409||r.status===422)throw"The GitHub copy changed. Press Connect again.";
+if(!r.ok)throw"Not saved. Check the token’s write permission.";
+gh.sha=(await r.json()).content.sha;flag(false);say("Saved to GitHub.")}
+catch(e){say(typeof e==="string"?e:"Not saved. Check your connection.")}
+$("submit").disabled=false};
+show();
+</script>
+</body>
+</html>
